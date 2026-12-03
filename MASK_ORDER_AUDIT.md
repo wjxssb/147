@@ -10,7 +10,7 @@
 ## 一、P0 风险排查结论：确认原实现存在电极污染严重缺陷
 
 ### 1. 缺陷定位与机理分析
-在排查 Hydra 解析配置（`results/F3_Dual_8ch_FixedCap_seed42/hydra_configs/config.yaml`）与官方数据增强流水线（[`config/transforms/log_spectrogram.yaml`](file:///home/frank/下载/课程/ECE147/Final_Project/emg2qwerty/config/transforms/log_spectrogram.yaml)）时，确认了以下原始执行顺序：
+在排查 Hydra 解析配置（`results/F3_Dual_8ch_FixedCap_seed42/hydra_configs/config.yaml`）与官方数据增强流水线（[`emg2qwerty/config/transforms/log_spectrogram.yaml`](emg2qwerty/config/transforms/log_spectrogram.yaml)）时，确认了以下原始执行顺序：
 
 ```yaml
 # 原有（缺陷）训练数据增强流水线
@@ -135,7 +135,7 @@ GPU Logits Diff on corrupted excluded channels: 0.0
 | **F3 双腕 8+8 (16ch, 5.4M)** | **Clean (纯净重训)** | **19.49%** | **20.78%** | **20.12%** | **20.13 ± 0.64%** | 20.13 ± 0.52% | 26.40% (双侧均衡) |
 | | Legacy (缺陷历史) | 20.67% | 22.18% | 21.40% | 21.41 ± 0.75% | 21.41 ± 0.62% | 28.10% (包含奇数泄漏) |
 | **F1 单左腕 (16L, 5.4M)** | **Clean (纯净重训)** | **57.07%** | **50.64%** | **50.97%** | **52.89 ± 3.62%** | 52.89 ± 2.95% | **89.29% (右手盲区)** |
-| | Legacy (缺陷历史) | 61.32% | 59.08% | 58.22% | 59.54 ± 1.60% | 59.54 ± 1.31% | 97.83% (右手盲区) |
+| | Legacy (缺陷历史) | 61.32% | 59.08% | 58.22% | 59.54 ± 1.60% | 59.54 ± 1.31% | 97.82% (右手盲区) |
 | **F2 单右腕 (16R, 5.4M)** | **Clean (纯净重训)** | **49.82%** | **45.26%** | **46.15%** | **47.08 ± 2.42%** | 47.08 ± 1.98% | **78.88% (左手盲区)** |
 | | Legacy (缺陷历史) | 48.18% | 46.99% | 46.72% | 47.30 ± 0.78% | 47.30 ± 0.64% | 76.92% (左手盲区) |
 

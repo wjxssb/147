@@ -11,7 +11,7 @@
 ## 一、八项最终交付核验清单 (Checklist 8/8)
 
 - [x] **1. 论文中 A0/A1 与 Clean 实验使用各自正确的对照协议**
-  - **A0 vs A1 (架构比较)**：保持在原始带旋转数据增强协议下对比（A0 Val CER: $19.20 \pm 0.32\%$, A1 Val CER: $19.34 \pm 0.19\%$），两者 CER 处于同等水平，BiGRU 训练用时增加 24%，绝不宣称 BiGRU 具备决定性优势。
+  - **A0 vs A1 (架构比较)**：保持在原始带旋转数据增强协议下对比（A0 Val CER: $19.20 \pm 0.32\%$, A1 Val CER: $19.34 \pm 0.20\%$），两者 CER 处于同等水平，BiGRU 训练用时增加 24%，绝不宣称 BiGRU 具备决定性优势。
   - **A1-Clean vs F3-Clean (电极数量比较)**：在统一无旋转纯净协议下对比（32ch: $17.96 \pm 0.37\%$ vs 16ch: $20.13 \pm 0.64\%$），配对差值 $\Delta_s = +2.17 \pm 0.65\text{ pp}$。
   - **F1-Clean vs F2-Clean vs F3-Clean (空间分布比较)**：在相同 16 电极预算与 5.4M 参数量下对比，双腕 8+8 以 $26.95 \sim 32.76\text{ pp}$ 优势压倒单腕集中分布。
   - **严格杜绝交叉混用**：绝对不拿旧版 A0 (19.20%) 与 A1-Clean (17.96%) 跨协议宣称 BiGRU 优于 TDS-CNN。
@@ -62,7 +62,7 @@ $$ \Delta_s = \text{CER}_{\text{F3-Clean}, s} - \text{CER}_{\text{A1-Clean}, s} 
 
 ### 1. 自动化回归测试与硬件冒烟测试
 ```bash
-cd /home/frank/下载/课程/ECE147/Final_Project/emg2qwerty
+cd emg2qwerty
 
 # 运行排除通道绝对不变性回归测试 (6 tests)
 pytest emg2qwerty/tests/channel_invariance_test.py -v
@@ -76,13 +76,12 @@ python scripts/gpu_smoke_test.py
 
 ### 2. 独立重新计算错误指标与键盘分区统计
 ```bash
-cd /home/frank/下载/课程/ECE147/Final_Project/emg2qwerty
 python scripts/audit_stage1.py
 ```
 
 ### 3. 论文 PDF 编译与页数核查
 ```bash
-cd /home/frank/下载/课程/ECE147/Final_Project/paper
+cd ../paper
 tectonic main.tex
 pdfinfo main.pdf | grep "Pages:"  # 必须精确输出 Pages: 8
 ```
