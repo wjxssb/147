@@ -37,9 +37,10 @@ class CharacterErrorRates(Metric):
         self.add_state("target_len", default=torch.tensor(0), dist_reduce_fx="sum")
 
     def update(self, prediction: LabelData, target: LabelData) -> None:
-        # Use Levenshtein.editops rather than Levenshtein.distance to
-        # break down errors into insertions, deletions and substitutions.
-        editops = Levenshtein.editops(prediction.text, target.text)
+        # Align reference -> hypothesis so missing target characters count as
+        # deletions and extra predicted characters count as insertions.
+        # (Historical online logs before this fix inverted the argument order.)
+        editops = Levenshtein.editops(target.text, prediction.text)
         edits = Counter(op for op, _, _ in editops)
 
         # Update running counts

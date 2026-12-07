@@ -49,14 +49,15 @@ def load_metrics(results_dir: Path):
             try:
                 with open(res_file) as f:
                     r_raw = json.load(f)
-                    val_m = r_raw.get("val_metrics", [{}])[0]
-                    # CER in Lightning metrics is percentage (e.g. 30.5 for 30.5%)
-                    raw_cer = val_m.get("val/CER", None)
+                    val_list = r_raw.get("val_metrics") or []
+                    val_m = val_list[0] if val_list else {}
+                    # val/CER in Lightning results.json is explicitly a percentage [0, 100]
+                    raw_cer = val_m.get("val/CER")
                     if raw_cer is not None:
-                        eval_data["val/CER"] = raw_cer / 100.0 if raw_cer > 1.0 else raw_cer
-                    eval_data["val/loss"] = val_m.get("val/loss", None)
-            except Exception:
-                pass
+                        eval_data["val/CER"] = float(raw_cer) / 100.0
+                    eval_data["val/loss"] = val_m.get("val/loss")
+            except (json.JSONDecodeError, OSError, KeyError, IndexError, TypeError) as exc:
+                print(f"[WARN] Failed to parse {res_file}: {exc}", file=sys.stderr)
 
         err_file = exp_folder / "error_analysis.json"
         if err_file.exists():
@@ -64,14 +65,18 @@ def load_metrics(results_dir: Path):
                 with open(err_file) as f:
                     err_raw = json.load(f)
                     overall = err_raw.get("overall", {})
-                    eval_data["val/CER"] = overall.get("CER", eval_data.get("val/CER", 0.0))
-                    eval_data["val/sub_rate"] = overall.get("sub_rate", 0.0)
-                    eval_data["val/del_rate"] = overall.get("del_rate", 0.0)
-                    eval_data["val/ins_rate"] = overall.get("ins_rate", 0.0)
-                    eval_data["left_cer"] = err_raw.get("left_hand_keys", {}).get("CER", 0.0)
-                    eval_data["right_cer"] = err_raw.get("right_hand_keys", {}).get("CER", 0.0)
-            except Exception:
-                pass
+                    # error_analysis.json stores ratios in [0, 1]
+                    if "CER" in overall:
+                        eval_data["val/CER"] = float(overall["CER"])
+                    for key, dst in [("sub_rate", "val/sub_rate"), ("del_rate", "val/del_rate"), ("ins_rate", "val/ins_rate")]:
+                        if key in overall:
+                            eval_data[dst] = float(overall[key])
+                    if "CER" in err_raw.get("left_hand_keys", {}):
+                        eval_data["left_cer"] = float(err_raw["left_hand_keys"]["CER"])
+                    if "CER" in err_raw.get("right_hand_keys", {}):
+                        eval_data["right_cer"] = float(err_raw["right_hand_keys"]["CER"])
+            except (json.JSONDecodeError, OSError, KeyError, TypeError) as exc:
+                print(f"[WARN] Failed to parse {err_file}: {exc}", file=sys.stderr)
 
         records.append({
             "exp_id": exp_id,
@@ -82,16 +87,18 @@ def load_metrics(results_dir: Path):
         })
     return records
 
-def format_mean_std(values: list[float], percent: bool = True, ddof: int = 1) -> str:
+def format_mean_std(values: list[float], percent: bool = True, ddof: int = 1, total_runs: int | None = None) -> str:
     if not values:
-        return "N/A"
-    arr = np.array(values)
-    mean = np.mean(arr)
-    # If single value, std is 0
-    std = np.std(arr, ddof=ddof) if len(arr) > 1 else 0.0
+        return "--"
+    arr = np.array(values, dtype=float)
+    mean = float(np.mean(arr))
+    suffix = f" (n={len(arr)})" if total_runs is not None and len(arr) != total_runs else ""
+    if len(arr) == 1:
+        return f"{mean*100:.2f}%{suffix}" if percent else f"{mean:.2f}{suffix}"
+    std = float(np.std(arr, ddof=ddof))
     if percent:
-        return f"{mean*100:.2f} ± {std*100:.2f}%"
-    return f"{mean:.2f} ± {std:.2f}"
+        return f"{mean*100:.2f} ± {std*100:.2f}%{suffix}"
+    return f"{mean:.2f} ± {std:.2f}{suffix}"
 
 def aggregate_and_print(records: list[dict]):
     if not records:
@@ -118,10 +125,11 @@ def aggregate_and_print(records: list[dict]):
         inss = [r["eval"].get("val/ins_rate", 0.0) for r in runs if "val/ins_rate" in r["eval"]]
         times = [r["hw"].get("training_time_minutes", 0.0) for r in runs if "training_time_minutes" in r["hw"]]
 
-        cer_str = format_mean_std(val_cers) if val_cers else "Running/Pending"
-        sub_str = format_mean_std(subs) if subs else "--"
-        del_str = format_mean_std(dels) if dels else "--"
-        ins_str = format_mean_std(inss) if inss else "--"
+        n_runs = len(runs)
+        cer_str = format_mean_std(val_cers, total_runs=n_runs) if val_cers else "--"
+        sub_str = format_mean_std(subs, total_runs=n_runs) if subs else "--"
+        del_str = format_mean_std(dels, total_runs=n_runs) if dels else "--"
+        ins_str = format_mean_std(inss, total_runs=n_runs) if inss else "--"
         time_str = f"{np.mean(times):.1f} min" if times else "--"
         seeds_str = ",".join(str(s) for s in sorted(seeds))
 
@@ -129,7 +137,7 @@ def aggregate_and_print(records: list[dict]):
 
         if val_cers:
             latex_rows.append(
-                f"{exp_id.replace('_', ' ')} & {format_mean_std(val_cers)} & {format_mean_std(subs)} & {format_mean_std(dels)} & {format_mean_std(inss)} & {time_str} \\\\"
+                f"{exp_id.replace('_', ' ')} & {format_mean_std(val_cers, total_runs=n_runs)} & {format_mean_std(subs, total_runs=n_runs)} & {format_mean_std(dels, total_runs=n_runs)} & {format_mean_std(inss, total_runs=n_runs)} & {time_str} \\\\"
             )
 
     print("-" * 90)

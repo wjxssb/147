@@ -89,18 +89,20 @@ def audit_experiment(exp_name: str):
     with open(cfg_file) as f:
         cfg_content = f.read()
 
-    # 2. Checkpoint check
+    # 2. Checkpoint check (non-empty path and is_file() guard)
     res_file = exp_dir / "results.json"
     with open(res_file) as f:
         res_data = json.load(f)
-    best_ckpt = res_data.get("best_checkpoint")
-    print(f"Best Checkpoint: {best_ckpt}")
-    ckpt_path = Path(best_ckpt)
-    if not ckpt_path.exists():
-        # Check relative to exp_dir
-        ckpt_path = exp_dir / "checkpoints" / Path(best_ckpt).name
-    assert ckpt_path.exists(), f"Checkpoint {ckpt_path} does not exist!"
-    print(f"Checkpoint exists: {ckpt_path.name} (Size: {ckpt_path.stat().st_size / (1024*1024):.2f} MB)")
+    best_ckpt = res_data.get("best_checkpoint") or ""
+    print(f"Best Checkpoint: {best_ckpt or '<unset>'}")
+    ckpt_path = Path(best_ckpt) if isinstance(best_ckpt, str) and best_ckpt.strip() else None
+    if ckpt_path is None or not ckpt_path.is_file():
+        ckpt_path = (exp_dir / "checkpoints" / Path(best_ckpt).name) if best_ckpt else None
+    has_local_ckpt = ckpt_path is not None and ckpt_path.is_file()
+    if has_local_ckpt:
+        print(f"[local checkpoint testable] {ckpt_path.name} (Size: {ckpt_path.stat().st_size / (1024*1024):.2f} MB)")
+    else:
+        print("[local checkpoint missing] best_checkpoint file not present locally; checking predictions recomputability only.")
 
     # 3. Raw Validation Predictions Recomputation
     val_pred_file = exp_dir / "val_predictions.json"

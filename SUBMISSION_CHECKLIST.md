@@ -37,8 +37,9 @@
   - 使用 Tectonic 重新编译，编译输出中 **Overfull \hbox 警告为 0**。
   - 表格经过 `\resizebox{\textwidth}{!}{...}` 精细适配，两栏公式均采用折行排版，无任何右侧文本溢出。
 
-- [x] **8. 最终提交文件、README 和复现命令与当前代码版本对应**
-  - 代码库与复现命令在本地 Python 3.12 及 Debian V100 GPU 环境下均经过端到端运行检验，自动化单测通过率 100%（38/38 Passed）。
+- [x] **8. 最终提交文件、README、审阅修订与复现命令对应**
+  - 已按 `PAPER_REVIEW.md` 完成精确参数量（`5,408,419` 等）、`99` 输出类别、TDS/MLP 结构描述、`212` 验证窗口口径、对侧删除率/条件 CER 范围、遗留 `F3` 比较剔除与局限性边界修订。
+  - 代码库已同步修复 `metrics.py` 对齐方向（`ref -> hyp`）、`lightning.py` `persistent_workers=(num_workers > 0)`、`evaluate_frozen_test.py` 独立输出目录、`audit_stage1.py` 路径校验与 `aggregate_results.py` 单位/缺失值处理。
 
 ---
 

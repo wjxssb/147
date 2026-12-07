@@ -114,16 +114,37 @@ EXPERIMENTS = [
     },
 ]
 
+def _epoch_num(path: Path) -> int:
+    for part in path.stem.split("-"):
+        if part.startswith("epoch="):
+            try:
+                return int(part.split("=", 1)[1])
+            except ValueError:
+                return -1
+    return -1
+
+
 def find_checkpoint(exp_dir: Path) -> Path:
+    res_file = exp_dir / "results.json"
+    if res_file.exists():
+        with open(res_file) as f:
+            best_ckpt = json.load(f).get("best_checkpoint", "")
+        if isinstance(best_ckpt, str) and best_ckpt.strip():
+            candidate = exp_dir / "checkpoints" / Path(best_ckpt).name
+            if candidate.is_file():
+                return candidate
+            direct = Path(best_ckpt)
+            if direct.is_file():
+                return direct
+
     ckpt_dir = exp_dir / "checkpoints"
-    if not ckpt_dir.exists():
+    if not ckpt_dir.is_dir():
         raise FileNotFoundError(f"Checkpoint directory not found: {ckpt_dir}")
-    # Prioritize epoch checkpoint over last.ckpt
-    ckpts = [p for p in ckpt_dir.glob("epoch=*.ckpt")]
+    ckpts = sorted(ckpt_dir.glob("epoch=*.ckpt"), key=_epoch_num, reverse=True)
     if ckpts:
         return ckpts[0]
     last = ckpt_dir / "last.ckpt"
-    if last.exists():
+    if last.is_file():
         return last
     raise FileNotFoundError(f"No checkpoint found in {ckpt_dir}")
 
@@ -139,9 +160,12 @@ def evaluate_test():
             continue
 
         ckpt_path = find_checkpoint(exp_dir)
+        test_out_dir = exp_dir / "frozen_test_eval"
+        test_out_dir.mkdir(parents=True, exist_ok=True)
         print(f"\n{'='*70}")
         print(f"EVALUATING TEST SET FOR: {exp_name}")
         print(f"Checkpoint: {ckpt_path}")
+        print(f"Output Dir: {test_out_dir}")
         print(f"{'='*70}\n")
 
         cmd = [
@@ -153,8 +177,8 @@ def evaluate_test():
             f"checkpoint='{ckpt_path}'",
             "trainer.accelerator=gpu",
             "trainer.devices=1",
-            f"hydra.run.dir={exp_dir}",
-            f"trainer.default_root_dir={exp_dir}",
+            f"hydra.run.dir={test_out_dir}",
+            f"trainer.default_root_dir={test_out_dir}",
         ]
         cmd.extend(exp["overrides"])
 
@@ -166,24 +190,28 @@ def evaluate_test():
             continue
 
         # Run error analysis on test predictions if available
-        test_pred_file = exp_dir / "test_predictions.json"
-        if test_pred_file.exists():
+        test_pred_file = test_out_dir / "test_predictions.json"
+        if test_pred_file.is_file():
             err_cmd = [
                 sys.executable,
                 str(PROJECT_ROOT / "scripts" / "error_analysis.py"),
                 "--pred_file", str(test_pred_file),
-                "--out_file", str(exp_dir / "test_error_analysis.json"),
+                "--out_file", str(test_out_dir / "test_error_analysis.json"),
             ]
             subprocess.run(err_cmd, env=env, cwd=str(PROJECT_ROOT))
 
-        # Check results.json
-        res_file = exp_dir / "results.json"
-        if res_file.exists():
+        # Check results.json in dedicated test_out_dir (never overwriting training results.json)
+        res_file = test_out_dir / "results.json"
+        if res_file.is_file():
             with open(res_file) as f:
                 res = json.load(f)
                 test_m = res.get("test_metrics")
                 if test_m and isinstance(test_m, list) and len(test_m) > 0:
-                    summary[exp_name] = test_m[0]
+                    entry = dict(test_m[0])
+                    entry["source_run"] = str(exp_dir)
+                    entry["checkpoint_used"] = str(ckpt_path)
+                    entry["resolved_config"] = str(test_out_dir / "hydra_configs" / "config.yaml")
+                    summary[exp_name] = entry
 
     print("\n" + "="*70)
     print("FROZEN TEST EVALUATION COMPLETE. SUMMARY:")
