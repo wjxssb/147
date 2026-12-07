@@ -18,14 +18,11 @@
 \usepackage{subcaption}
 \usepackage{multirow}
 
-\title{Bilateral Spatial Coverage Matters More Than Electrode Density in Continuous sEMG Typing Decoding}
+\title{Wrist Coverage and Channel Count in Single-Participant sEMG Typing Decoding}
 
 \author{
-  Frank \\
-  Department of Electrical and Computer Engineering\\
-  University of California, Los Angeles\\
-  Los Angeles, CA 90095 \\
-  \texttt{frank@ucla.edu} \\
+  Franklong Wang \qquad Kevin Chen \qquad Tianyan Gao \\
+  Department of Electrical and Computer Engineering, University of California, Los Angeles
 }
 
 \begin{document}
@@ -33,221 +30,167 @@
 \maketitle
 
 \begin{abstract}
-Continuous touch-typing decoding from surface electromyography (sEMG) offers a viable path toward silent text entry and wearable computing. Using the benchmark subject (\#89335547, 18 recording sessions) from Meta's \texttt{emg2qwerty} dataset, we evaluate temporal sequence architectures, electrode spatial placement, and cross-session stability. Our findings indicate three main results:
-(1) Under the baseline training protocol, the official Time-Depth Separable CNN (TDS-CNN, 5.3M parameters) and a parameter-matched hybrid CNN-BiGRU-CTC model (5.4M parameters) reach comparable validation character error rates ($19.20 \pm 0.32\%$ vs.\ $19.34 \pm 0.20\%$ CER across three seeds, $\text{ddof}=1$). Although the BiGRU attains lower CTC loss and substitution rates, it requires $\sim 24\%$ longer training time and sequential inference runtime without yielding an overall CER advantage.
-(2) Holding active electrodes constant at 16 channels and nominal capacity at 5,408,419 parameters (5.4M) through leak-free, rotation-free channel masking, a bilateral distribution ($8\text{L}+8\text{R}$, F3-Clean) achieves $20.13 \pm 0.64\%$ validation CER, consistently outperforming unilateral arrays ($52.89 \pm 3.62\%$ for left-only F1-Clean, $47.08 \pm 2.42\%$ for right-only F2-Clean). Paired comparisons against a matched 32-channel baseline ($17.96 \pm 0.37\%$) indicate that halving physical sensors bilaterally incurs an average penalty of $+2.17 \pm 0.65$ percentage points, whereas concentrating the same 16 channels on one wrist leads to severe contralateral omission ($89.29\%$ mean conditional CER on right-hand keys for F1-Clean and $78.88\%$ on left-hand keys for F2-Clean).
-(3) On the held-out test session, 32-channel and 16-channel bilateral arrays achieve $21.05\%$--$25.29\%$ test CER, whereas a sparser $4+4$ array (C4) yields $27.49\%$ windowed validation CER and $33.67\%$ full-session test CER ($+6.18$ percentage points).
+We compared temporal encoders and input-channel layouts for one participant (\#89335547) in the \texttt{emg2qwerty} dataset, using software selection or masking of the existing 32 recorded channels. With all 32 channels and the same augmentation protocol, TDS-CNN and CNN--BiGRU achieved mean validation character error rates (CERs) of $19.20\%$ and $19.34\%$, respectively, across three training seeds. In a separate comparison with the CNN--BiGRU architecture held fixed, retaining eight channels on each wrist yielded a mean validation CER of $20.13\%$, compared with $52.89\%$ for 16 channels on the left wrist alone and $47.08\%$ on the right wrist alone. Relative to retaining 16 channels on each wrist, bilateral 8+8 increased validation CER by $2.17$ percentage points on average across three paired training seeds. On the held-out session, selecting eight channels per wrist yielded $25.29\%$ CER, compared with $33.67\%$ for four channels per wrist (seed 42).
 \end{abstract}
 
 \section{Introduction}
 \label{sec:intro}
 
-Predicting continuous keystroke sequences from surface electromyography (sEMG) presents notable challenges in biosignal processing and sequence modeling. Unlike discrete gesture recognition, continuous touch typing involves rapid, asynchronous muscle activations across deep and superficial forearm compartments, coupled with electrode impedance drift, fatigue, and keystroke co-articulation.
+A wearable sEMG typing interface has a limited number of input channels, and those channels must be distributed between the two wrists. If 16 channels are available, should they cover both wrists or concentrate on one? We study this question on the single-user benchmark of Meta's \texttt{emg2qwerty} dataset \citep{sivakumar2024emg2qwerty}, where touch typing is recorded with 16 sEMG electrodes on each wrist and decoded into characters with Connectionist Temporal Classification (CTC) \citep{graves2006connectionist}.
 
-While Meta's benchmark study \citep{sivakumar2024emg2qwerty} establishes a Time-Depth Separable CNN (TDS-CNN) baseline, several practical modeling questions remain open:
+All layouts in this study come from the same bilateral recording: we select or mask channels in software rather than building or wearing new hardware arrays. We ask two questions, each with its own reference condition:
 \begin{enumerate}
-    \item \textbf{Architectural Inductive Bias vs.\ Practical Efficiency}: How do bidirectional recurrent models compare with stacked 1D temporal depthwise convolutions in loss convergence, error profiles, and inference complexity?
-    \item \textbf{Bilateral Spatial Coverage vs.\ Sensor Density}: Given a fixed 16-channel hardware budget, how does bilateral spatial placement compare against dense unilateral sensing when nominal model capacity is matched?
-    \item \textbf{Cross-Session Generalization in Sparse \& Masked Arrays}: How do sparse arrays ($4+4$ channels) and different sensor decimation strategies (physical slicing versus zero-masking) perform across the validation and held-out test sessions?
+    \item \textbf{Layout under a fixed channel budget.} With the CNN--BiGRU encoder, parameter count, and augmentation protocol held fixed, how does an 8+8 bilateral layout compare with 16 channels on a single wrist, and what does it cost relative to 16+16?
+    \item \textbf{Temporal encoder.} With all 32 channels and the same training protocol, does replacing the TDS convolutional blocks \citep{hannun2019sequence,sivakumar2024emg2qwerty} with a bidirectional GRU \citep{cho2014learning} lower CER?
 \end{enumerate}
 
-Working with the designated single-user benchmark (\#89335547, 18 recording sessions), this work makes four specific contributions:
+Our findings are as follows:
 \begin{itemize}
-    \item \textbf{Architectural Comparison}: We implement a modular CNN-BiGRU-CTC model ($5.4\text{M}$ parameters) with packed-sequence padding protection to match the $5.3\text{M}$ TDS-CNN baseline. Across three random seeds, both models achieve comparable validation accuracy ($19.20 \pm 0.32\%$ vs.\ $19.34 \pm 0.20\%$ CER), while TDS-CNN trains $\sim 24\%$ faster and supports chunked inference.
-    \item \textbf{Spatial Distribution vs.\ Sensor Density}: Using parameter-matched masked retraining ($5{,}408{,}419$ parameters), we show that a bilateral distribution ($8\text{L}+8\text{R}$, F3-Clean: $20.13 \pm 0.64\%$ CER) substantially outperforms unilateral 16-channel arrays ($47.08\%$--$52.89\%$ CER) on this participant's validation session, and that halving sensors bilaterally ($32 \to 16$ channels) costs $+2.17 \pm 0.65$ percentage points under the rotation-free protocol.
-    \item \textbf{CTC Alignment Auditing}: We formalize the duplicate-character alignment condition $T_{\text{out}} \ge L + R$ and build an automated verification check, confirming that temporal preservation ($T_{\text{diff}} = 0$) prevents structural alignment failure.
-    \item \textbf{Held-Out Test Evaluation}: On the evaluated test session, bilateral 8+8 coverage (C3) achieves lower error than 4+4 channels (C4) ($25.29\%$ vs.\ $33.67\%$ test CER, where C4 shows a $+6.18$ percentage point difference from validation).
+    \item \textbf{Layout (main finding).} Under a fixed-capacity, rotation-free protocol (5{,}408{,}419 parameters, three seeds), bilateral 8+8 reached $20.13 \pm 0.64\%$ validation CER, versus $52.89 \pm 3.62\%$ (left 16) and $47.08 \pm 2.42\%$ (right 16). The paired cost of going from 16+16 to 8+8 was $2.17 \pm 0.65$ percentage points. Single-wrist models mostly deleted characters typed in the opposite key zone.
+    \item \textbf{Architecture (second finding).} With random channel-rotation augmentation and all 32 channels, TDS-CNN and CNN--BiGRU reached $19.20 \pm 0.32\%$ and $19.34 \pm 0.20\%$ mean validation CER. CNN--BiGRU had lower validation CTC loss and longer run time, without a consistent CER improvement.
+    \item \textbf{Held-out test observation.} Two channel-selection models (seed 42) reached $25.29\%$ (8+8) and $33.67\%$ (4+4) CER on the held-out session. This single comparison does not establish a minimum electrode count for hardware.
+    \item \textbf{CTC length check.} We implemented a per-sample CTC feasibility check for the CNN--BiGRU model (Section~\ref{sec:ctc}).
 \end{itemize}
 
 \section{Methods}
 \label{sec:methods}
 
-\subsection{Signal Preprocessing and Spatial Feature Frontend}
-Each experimental recording contains synchronized 16-channel sEMG signals from the participant's left and right forearms sampled at $f_s = 2{,}000\text{ Hz}$. Input temporal windows of length $W = 8{,}000$ samples ($4.0\text{ s}$) are transformed into the frequency domain via a Short-Time Fourier Transform (STFT):
+\subsection{Signal Preprocessing and Per-Wrist Frontend}
+Each recording contains 16 sEMG channels per wrist sampled at $f_s = 2{,}000$\,Hz. During training and validation, each target window spans $W = 8{,}000$ samples ($4.0$\,s), with an additional $1{,}800$ samples of left context and $200$ samples of right context; test sessions are processed as a single unwindowed input. The log power spectrogram is
 \begin{equation}
-    X_{\text{spec}}[t, b, c, f] = \log_{10} \left( \left| \text{STFT}(x[n, b, c]; n_{\text{fft}}=64, \text{hop}=16) \right|^2 + \epsilon \right)
+    X[t, b, c, f] = \log_{10} \left( \left| \text{STFT}(x[\cdot, b, c]; n_{\text{fft}}=64, \text{hop}=16)[t, f] \right|^2 + \epsilon \right), \quad \epsilon = 10^{-6},
 \end{equation}
-where $b \in \{1, \dots, B\}$ denotes wrist bands ($B=2$ for dual-wrist, $B=1$ for single-wrist), $c \in \{1, \dots, C\}$ denotes active electrode channels per band, and $f \in \{1, \dots, 33\}$ represents discrete frequency bins ($n_{\text{fft}} / 2 + 1$). The hop length of $16$ samples converts the raw $2\text{ kHz}$ signal to a feature frame rate of $f_{\text{frame}} = 125\text{ Hz}$ ($\Delta t = 8\text{ ms}$).
+computed with a normalized STFT and no center padding. Here $b \in \{1, \dots, B\}$ indexes the wrist bands fed to the model and $c \in \{1, \dots, C\}$ the input channels per band; $f \in \{1, \dots, 33\}$ indexes frequency bins. The hop of 16 samples gives a frame rate of $125$\,Hz. Selecting only the left wrist gives $B=1, C=16$; masking the right wrist (Section~\ref{sec:layouts}) keeps $B=2, C=16$.
 
-The spectrogram is normalized across frequency bins via channel-wise running statistics (\texttt{SpectrogramNorm}). To provide invariance against minor band rotation around the forearm during typing, a separate rotation-invariant Multi-Layer Perceptron (\texttt{MultiBandRotationInvariantMLP}) is instantiated for each wristband. Each wristband MLP applies the same weights across shifted channel offsets (\texttt{offsets}) and pools over those offsets into a $d_{\text{mlp}} = 384$ embedding before concatenating bands:
+\texttt{SpectrogramNorm} normalizes each electrode independently with \texttt{BatchNorm2d}; training statistics are pooled over samples, frequency bins, and time. Each wrist then has its own rotation-invariant MLP, which applies shared weights across several channel offsets and pools over them into a $384$-dimensional embedding (\texttt{MultiBandRotationInvariantMLP} is the outer module that holds one MLP per band). Embeddings are concatenated across bands:
 \begin{equation}
-    h_{\text{frontend}} = \text{Concat}\Big( \big[ \text{MLP}_b(X_{\text{spec}}[:, b, :, :]) \big]_{b=1}^B \Big) \in \mathbb{R}^{T \times N \times (B \cdot 384)}
+    h = \text{Concat}\big( [ \text{MLP}_b(X[:, b, :, :]) ]_{b=1}^B \big) \in \mathbb{R}^{T \times N \times 384B}.
 \end{equation}
-For $B=2$, the concatenated temporal feature representation has dimension $D_{\text{in}} = 768$. For $B=1$, $D_{\text{in}} = 384$.
 
-\subsection{Architectures: TDS-CNN Baseline vs. CNN-BiGRU-CTC}
+\subsection{Temporal Encoders}
+\paragraph{TDS-CNN baseline.} The baseline \citep{sivakumar2024emg2qwerty} uses four TDS convolutional blocks. Each pairs a temporal \texttt{Conv2d} (kernel $(1, 32)$) with ReLU, a residual connection, and LayerNorm, followed by a residual block of two Linear layers with ReLU and LayerNorm.
 
-\paragraph{Baseline TDS-CNN}:
-The baseline model \citep{sivakumar2024emg2qwerty} employs four Time-Depth Separable (TDS) modules. Each module pairs a temporal 2D convolution block (\texttt{TDSConv2dBlock}, using standard \texttt{Conv2d} with $\text{kernel\_size}=(1, 32)$, ReLU, a residual skip connection, and LayerNorm) with a two-layer fully connected residual block (\texttt{TDSFullyConnectedBlock}, using two Linear layers with ReLU, a residual connection, and LayerNorm). Across the four blocks, the temporal receptive field spans $125$ frames ($1.0\text{ s}$).
+\paragraph{CNN--BiGRU.} Our encoder replaces the TDS blocks with (i) a 1D convolution (kernel 3, stride 1, padding 1), LayerNorm, and GELU; (ii) a 2-layer bidirectional GRU \citep{cho2014learning} with 256 hidden units per direction, using \texttt{pack\_padded\_sequence} so that the backward pass ignores padded frames; and (iii) a linear projection back to the input width, a residual connection, LayerNorm, and a linear layer to 99 output classes (including the CTC blank) with log-softmax.
 
-\paragraph{Proposed CNN-BiGRU-CTC}:
-To evaluate recurrent temporal context alongside convolutional features, our proposed architecture replaces the TDS blocks with a hybrid convolutional-recurrent pipeline:
+\subsection{CTC Loss and Per-Sample Length Check}
+\label{sec:ctc}
+CTC \citep{graves2006connectionist} minimizes the negative log marginal probability over alignments $\pi \in \mathcal{B}^{-1}(y)$:
+\begin{equation}
+    \mathcal{L}_{\text{CTC}} = -\ln \sum_{\pi \in \mathcal{B}^{-1}(y)} \prod_{t=1}^{T_{\text{out}}} P(\pi_t \mid x),
+\end{equation}
+where $\mathcal{B}$ merges repeated labels and removes blanks. Each pair of adjacent duplicate labels needs one additional blank frame between them; for example, the target \texttt{aa} needs at least three frames. With target length $L$ and $R = \sum_{k=1}^{L-1} \mathbb{I}(y_k = y_{k+1})$ duplicate pairs, a valid alignment exists if and only if
+\begin{equation}
+    T_{\text{out}} \ge L + R.
+\end{equation}
+Otherwise $\mathcal{B}^{-1}(y) = \emptyset$ and the loss in Eq.~(3) is infinite. The encoder preserves the input frame count. For each sample, we check whether that count is at least the target length plus the number of adjacent duplicate-label pairs. The implementation counts and logs samples that fail this check, and \texttt{CTCLoss} is configured with \texttt{zero\_infinity=True}, so such samples contribute zero loss rather than an infinite value.
+
+\subsection{Input-Channel Layouts}
+\label{sec:layouts}
+We use \emph{active input channels} (left+right, L+R) for the number of channels that carry signal. Two protocols are used:
 \begin{enumerate}
-    \item \textbf{Local Feature Refinement}: A 1D convolutional layer ($\text{kernel}=3, \text{stride}=1, \text{padding}=1$) processes the temporal frame sequence to smooth local jitter, followed by Layer Normalization and GELU.
-    \item \textbf{Bidirectional Recurrent Context}: A 2-layer Bidirectional GRU with hidden dimension $d_h = 256$ per direction (total hidden size $512$) extracts forward and backward state trajectories:
-    \begin{equation}
-        \vec{h}_t = \text{GRU}_{\text{fwd}}(x_t, \vec{h}_{t-1}), \quad \overleftarrow{h}_t = \text{GRU}_{\text{bwd}}(x_t, \overleftarrow{h}_{t+1}), \quad h_t = [\vec{h}_t; \overleftarrow{h}_t]
-    \end{equation}
-    For variable-length batches, inputs are packed using PyTorch \texttt{pack\_padded\_sequence} prior to the recurrent layers and restored via \texttt{pad\_packed\_sequence}. This prevents backward recurrent states from absorbing zero-padded trailing frames.
-    \item \textbf{Residual Projection \& Classification Head}: A linear projection layer maps the $512$-dimensional bidirectional states back to $D_{\text{in}}$, followed by a residual addition with pre-GRU features, LayerNorm, and a final linear projection to $|\mathcal{C}| = 99$ output classes (including the CTC blank token) with LogSoftmax.
-\end{enumerate}
-
-\subsection{CTC Loss and Minimum Legal Sequence Length}
-Given output log-probability emissions $\hat{y} \in \mathbb{R}^{T_{\text{out}} \times |\mathcal{C}|}$ and target sequence $y = (y_1, \dots, y_L)$, Connectionist Temporal Classification (CTC) optimizes the negative log marginal probability over all valid alignments $\pi \in \mathcal{B}^{-1}(y)$:
-\begin{equation}
-    \mathcal{L}_{\text{CTC}} = -\ln \sum_{\pi \in \mathcal{B}^{-1}(y)} \prod_{t=1}^{T_{\text{out}}} P(\pi_t | x)
-\end{equation}
-where $\mathcal{B}$ is the collapse operator that merges adjacent identical labels and deletes blank tokens ($\epsilon$). 
-
-\paragraph{Duplicate Character Alignment Bound}:
-Because two identical consecutive target characters $y_k = y_{k+1}$ must be separated by at least one blank token ($\epsilon$) to avoid being collapsed by $\mathcal{B}$, any valid alignment $\pi$ must allocate at least two emission frames for each consecutive duplicate. Consequently, if target sequence $y$ contains $L$ characters and $R = \sum_{k=1}^{L-1} \mathbb{I}(y_k = y_{k+1})$ duplicate pairs, a mathematically valid CTC alignment exists if and only if:
-\begin{equation}
-    T_{\text{out}} \ge L + R
-\end{equation}
-If $T_{\text{out}} < L + R$, the set $\mathcal{B}^{-1}(y) = \emptyset$, forcing $\mathcal{L}_{\text{CTC}} \to \infty$. In our implementation, we enforce padding invariance such that $T_{\text{diff}} = T_{\text{in}} - T_{\text{out}} = 0$, ensuring that temporal length is strictly preserved through the encoder, and verify $T_{\text{out}} \ge L + R$ at runtime across all mini-batches.
-
-\subsection{Physical Electrode Decimation and Fixed-Capacity Masking}
-To evaluate hardware minimalism and spatial electrode placement, we investigate two decimation methodologies:
-\begin{enumerate}
-    \item \textbf{Physical Channel Slicing (C1--C4)}: In C1 (16L) and C2 (16R), only one forearm band is fed to the model ($B=1, C=16, D_{\text{in}}=384$, resulting in $3.1\text{M}$ parameters). In C3 (8L+8R) and C4 (4L+4R), electrodes are spatially downsampled to 8 and 4 channels per wrist ($D_{\text{in}}=768$, $5.2\text{M}$ and $5.1\text{M}$ parameters).
-    \item \textbf{Fixed-Capacity Masked Retraining (F1--F3)}: To eliminate nominal network capacity as a confounding factor, F1, F2, and F3 utilize the exact identical $5{,}408{,}419$-parameter CNN-BiGRU backbone ($B=2, C=16, D_{\text{in}}=768$). Inactive bands or electrodes are zero-masked in the raw time domain via \texttt{MaskChannels}:
-    \begin{itemize}
-        \item \textbf{F1 (Left-16 Fixed-Cap)}: Right wristband masked to zero ($\text{keep\_bands}=[0]$).
-        \item \textbf{F2 (Right-16 Fixed-Cap)}: Left wristband masked to zero ($\text{keep\_bands}=[1]$).
-        \item \textbf{F3 (Dual-8+8 Fixed-Cap)}: Alternating electrodes masked to zero ($\text{keep\_electrodes}=[0, 2, 4, 6, 8, 10, 12, 14]$).
-    \end{itemize}
-    To prevent electrode leakage during data augmentation, \texttt{MaskChannels} is applied immediately following tensor loading prior to any subsequent transforms, and spatial band rotation is explicitly disabled for masked controls ($\text{offsets}=[0]$). Automated invariance testing confirms that perturbing excluded physical channels produces zero change ($0.00e+00$ absolute error) in output logits. We note that while F1--F3 possess identical nominal parameter counts ($5{,}408{,}419$), zero-masking suppresses input activations into specific sub-networks, altering the effective computational path relative to physical decimation.
+    \item \textbf{Input channel selection.} Only the selected wrist band or electrodes are fed to the CNN--BiGRU model, so input width and parameter count change with the layout (left 16+0 and right 0+16: $B=1$, 3.1M parameters; bilateral 8+8 and 4+4: $B=2$, 5.2M and 5.1M parameters). Random channel-rotation augmentation is enabled.
+    \item \textbf{Fixed-capacity layout comparison.} All configurations use the same 5{,}408{,}419-parameter CNN--BiGRU with the full input width ($B=2, C=16$). Excluded channels are set to zero in the raw signal: the whole right wrist (giving 16+0), the whole left wrist (giving 0+16), or all but electrodes $\{0, 2, \dots, 14\}$ on each wrist (giving 8+8). The 16+16 reference masks nothing. Masking is applied directly after loading, before every other transform, and random channel-rotation augmentation is disabled during training. The per-wrist MLP still shares weights across channel offsets and pools over them.
 \end{enumerate}
 
 \section{Experimental Setup}
 \label{sec:setup}
-All models are trained on the designated course subject (\#89335547) comprising 16 training sessions, 1 validation session, and 1 held-out test session. The archived validation predictions across all runs cover $212$ windows and $4{,}514$ reference characters. Models are trained with Adam ($\text{lr} = 10^{-3}$, $\beta_1=0.9, \beta_2=0.999$) with a linear warmup of 5 epochs followed by cosine annealing decay to $\eta_{\text{min}} = 10^{-6}$ over 35 epochs total. Gradient clipping is enforced at $\|\mathbf{g}\|_2 \le 1.0$, and early stopping monitors validation CER with a patience of 8 epochs. All experiments execute on an NVIDIA Tesla V100-SXM2-16GB GPU with mini-batch size $16$.
+The participant's data comprise 16 training sessions, one validation session, and one held-out test session. Models are trained with Adam ($\text{lr} = 10^{-3}$), a 5-epoch linear warmup followed by cosine decay to $10^{-6}$, gradient clipping at norm $1.0$, and a training batch size of 16, for up to 35 epochs with early stopping on validation CER (patience 8). Decoding uses greedy CTC. All runs use one NVIDIA Tesla V100-SXM2-16GB GPU.
 
-\paragraph{Protocol \& Test Set Evaluation Timeline Disclosure}:
-To maintain methodological transparency, we disclose the exact scope of test set evaluation: after completing early baselines A0--C4 and legacy masked trials (9 runs at Seed 42), each was evaluated once on the single held-out test session (Session 2021-06-02-1622682789, $4{,}627$ reference characters, decoded as a full session). For the finalized rotation-free benchmark suite (A1-Clean and F1--F3-Clean), test evaluation was not run (\texttt{test\_metrics: null}, indicated by `--` in Table~\ref{tab:main_results}) to preserve strict separation from validation-based model selection. All architectural and electrode-layout comparisons are grounded on the validation session metrics.
+\paragraph{Evaluation.} Validation is scored over windows (212 windows, $4{,}514$ reference characters); test is scored on one complete session ($4{,}627$ reference characters). CER is the sum of per-segment edit operations divided by the total number of reference characters. Three-seed means weight the runs equally; the reported $\pm$ is the sample standard deviation (denominator 2) computed from unrounded values and is not a confidence interval. Model selection used validation CER. The archive contains held-out test results for nine seed-42 configurations; Table~\ref{tab:main_results} shows the six of them that correspond to the final protocols, while three early masking runs remain in the archive. We report validation results only for the fixed-capacity layout comparison.
+
+\begin{table}[t]
+\centering
+\caption{\textbf{Character error rates by model and input-channel layout.} L+R gives the number of active left- and right-wrist input channels. The first two groups report seed 42 and use random channel-rotation augmentation during training. The fixed-capacity group disables this augmentation and reports means over seeds 42, 123, and 2026 on the same validation session. Only its validation CER column includes the sample standard deviation across seeds. S and D denote validation substitution and deletion rates. A dash indicates that test evaluation was not run for that configuration. Run time is the wall-clock time of the training subprocess (seed 42 for the first two groups, three-seed mean for the last).}
+\label{tab:main_results}
+\small
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{lcccccccc}
+\toprule
+\textbf{Configuration} & \textbf{L+R} & \textbf{Val.\ loss} & \textbf{Val.\ CER} & \textbf{Test CER} & \textbf{Val.\ S} & \textbf{Val.\ D} & \textbf{Params} & \textbf{Run time} \\
+ & & & (\%) & (\%) & (\%) & (\%) & & (min) \\
+\midrule
+\multicolumn{9}{l}{\textit{Architecture comparison}} \\
+TDS-CNN & 16+16 & 0.745 & 19.10 & 21.33 & 13.36 & 4.21 & 5.3M & 14.6 \\
+CNN--BiGRU & 16+16 & 0.638 & 19.49 & 21.05 & 12.80 & 5.23 & 5.4M & 18.2 \\
+\midrule
+\multicolumn{9}{l}{\textit{Input channel selection $\cdot$ CNN--BiGRU}} \\
+Left only & 16+0 & 1.761 & 60.08 & 60.97 & 9.15 & 50.75 & 3.1M & 15.1 \\
+Right only & 0+16 & 1.541 & 45.86 & 47.96 & 19.81 & 24.94 & 3.1M & 15.2 \\
+Bilateral & 8+8 & 0.749 & 24.17 & 25.29 & 16.55 & 4.94 & 5.2M & 17.2 \\
+Bilateral & 4+4 & 0.878 & 27.49 & 33.67 & 19.81 & 5.38 & 5.1M & 16.7 \\
+\midrule
+\multicolumn{9}{l}{\textit{Fixed-capacity layout comparison $\cdot$ CNN--BiGRU}} \\
+Bilateral, full input & 16+16 & 0.601 & $17.96 \pm 0.37$ & -- & 11.56 & 4.58 & 5.4M & 18.0 \\
+Bilateral & 8+8 & 0.646 & $20.13 \pm 0.64$ & -- & 13.41 & 4.62 & 5.4M & 18.1 \\
+Left only & 16+0 & 1.729 & $52.89 \pm 3.62$ & -- & 13.81 & 38.18 & 5.4M & 18.0 \\
+Right only & 0+16 & 1.556 & $47.08 \pm 2.42$ & -- & 16.33 & 29.74 & 5.4M & 18.0 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{table}[t]
+\centering
+\caption{\textbf{Validation character errors by keyboard zone (seed 42).} All rows use the same 4,514 reference characters. Each cell reports zone-specific CER (\%) and counts of substitutions, deletions, and insertions (S/D/I). Substitutions and deletions are assigned to the reference character's zone; insertions are assigned to the predicted character's zone. The denominator is the number of reference characters in the zone. Zones are defined by key identity; actual finger use was not annotated in this analysis.}
+\label{tab:hand_breakdown}
+\small
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{lccccccc}
+\toprule
+\multirow{2}{*}{\textbf{Configuration}} & \multirow{2}{*}{\textbf{L+R}} & \multicolumn{2}{c}{\textbf{Left-key zone} (2{,}113)} & \multicolumn{2}{c}{\textbf{Right-key zone} (1{,}547)} & \multicolumn{2}{c}{\textbf{Neutral keys} (854)} \\
+\cmidrule(lr){3-4} \cmidrule(lr){5-6} \cmidrule(lr){7-8}
+& & CER & S/D/I & CER & S/D/I & CER & S/D/I \\
+\midrule
+\multicolumn{8}{l}{\textit{Architecture comparison}} \\
+TDS-CNN & 16+16 & 19.26 & 286/83/38 & 25.47 & 296/75/23 & 7.14 & 21/32/8 \\
+CNN--BiGRU & 16+16 & 18.88 & 273/92/34 & 26.63 & 290/93/29 & 8.08 & 15/51/3 \\
+\midrule
+\multicolumn{8}{l}{\textit{Input channel selection $\cdot$ CNN--BiGRU}} \\
+Left only & 16+0 & 20.87 & 156/280/5 & 97.61 & 169/1341/0 & 89.11 & 88/670/3 \\
+Right only & 0+16 & 73.83 & 592/937/31 & 27.80 & 265/150/15 & 9.37 & 37/39/4 \\
+Bilateral & 8+8 & 25.04 & 369/103/57 & 31.93 & 352/95/47 & 7.96 & 26/25/17 \\
+Bilateral & 4+4 & 29.86 & 450/121/60 & 34.39 & 404/96/32 & 9.13 & 40/26/12 \\
+\midrule
+\multicolumn{8}{l}{\textit{Fixed-capacity layout comparison $\cdot$ CNN--BiGRU}} \\
+Bilateral, full input & 16+16 & 17.94 & 246/90/43 & 24.24 & 271/83/21 & 7.26 & 25/30/7 \\
+Bilateral & 8+8 & 19.97 & 277/102/43 & 26.50 & 286/88/36 & 5.62 & 15/27/6 \\
+Left only & 16+0 & 20.35 & 173/250/7 & 92.95 & 192/1242/4 & 82.90 & 92/611/5 \\
+Right only & 0+16 & 85.99 & 341/1467/9 & 23.40 & 176/177/9 & 8.20 & 27/39/4 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Keyboard zones in Table~\ref{tab:hand_breakdown} follow the code: letters in \texttt{qwertasdfgzxcv} (either case) form the left-key zone, letters in \texttt{yuiophjklbnm} form the right-key zone, and all other keys are neutral.
 
 \section{Results}
 \label{sec:results}
 
-\begin{table}[t]
-\centering
-\caption{Experimental results on Subject \#89335547. Rows A0--C4 report single-run Seed 42 metrics on validation and the single held-out test session; Sub (\%) and Del (\%) are validation metrics. Rows A1-Clean and F1--F3-Clean report the rotation-free protocol (3-seed Mean $\pm$ Sample Std, $\text{ddof}=1$, on validation); `--` indicates test evaluation was not run for these configurations.}
-\label{tab:main_results}
-\resizebox{\textwidth}{!}{%
-\begin{tabular}{llccccccccc}
-\toprule
-\textbf{Exp ID} & \textbf{Configuration} & \textbf{Channels} & \textbf{Val Loss} & \textbf{Test Loss} & \textbf{Val CER (\%)} & \textbf{Test CER (\%)} & \textbf{Sub (\%)} & \textbf{Del (\%)} & \textbf{Params} & \textbf{Time} \\
-\midrule
-\textbf{A0} & TDS-CNN Baseline & 32 (2$\times$16) & 0.745 & 0.818 & \textbf{19.10} & 21.33 & 13.36 & 4.21 & 5.3M & 14.6 min \\
-\textbf{A1} & CNN-BiGRU-CTC & 32 (2$\times$16) & \textbf{0.638} & \textbf{0.658} & 19.49 & \textbf{21.05} & \textbf{12.80} & 5.23 & 5.4M & 18.2 min \\
-\midrule
-\textbf{C1} & Left Wrist Only & 16 (1$\times$16) & 1.761 & 2.253 & 60.08 & 60.97 & 9.15 & 50.75 & 3.1M & 15.1 min \\
-\textbf{C2} & Right Wrist Only & 16 (1$\times$16) & 1.541 & 1.580 & 45.86 & 47.96 & 19.81 & 24.94 & 3.1M & 15.2 min \\
-\textbf{C3} & Equidistant Dual & 16 (2$\times$8) & 0.749 & 0.770 & 24.17 & 25.29 & 16.55 & 4.94 & 5.2M & 17.2 min \\
-\textbf{C4} & Sparse Dual & 8 (2$\times$4) & 0.878 & 1.074 & 27.49 & 33.67 & 19.81 & 5.38 & 5.1M & 16.7 min \\
-\midrule
-\multicolumn{11}{l}{\textit{Fixed-Capacity Rotation-Free Clean Controls (5.4M Backbone, Zero-Leakage Masking, 3 Seeds)}} \\
-\textbf{A1-Clean} & Full Dual-Wrist (Clean) & 32 (2$\times$16) & 0.601 & -- & $\mathbf{17.96 \pm 0.37}$ & -- & 11.56 & 4.58 & 5.4M & 18.0 min \\
-\textbf{F3-Clean} & Equidistant Dual (Fixed-Cap) & 16 (2$\times$8) & 0.646 & -- & $20.13 \pm 0.64$ & -- & 13.41 & 4.62 & 5.4M & 18.1 min \\
-\textbf{F1-Clean} & Left Wrist Only (Fixed-Cap) & 16 (1$\times$16) & 1.729 & -- & $52.89 \pm 3.62$ & -- & 13.81 & 38.18 & 5.4M & 18.0 min \\
-\textbf{F2-Clean} & Right Wrist Only (Fixed-Cap) & 16 (1$\times$16) & 1.556 & -- & $47.08 \pm 2.42$ & -- & 16.33 & 29.74 & 5.4M & 18.0 min \\
-\bottomrule
-\end{tabular}%
-}
-\end{table}
+\subsection{Layout Under a Fixed Channel Budget}
+\label{sec:layout_results}
+In the fixed-capacity comparison (Table~\ref{tab:main_results}, last group), all four configurations share the same encoder, parameter count, and rotation-free protocol, and are trained with seeds 42, 123, and 2026. Bilateral 8+8 reached $20.13 \pm 0.64\%$ validation CER, compared with $52.89 \pm 3.62\%$ for the left wrist alone and $47.08 \pm 2.42\%$ for the right wrist alone. Relative to the 16+16 reference ($17.96 \pm 0.37\%$), the paired seed-by-seed cost of 8+8 was $+1.42$, $+2.53$, and $+2.57$ percentage points (mean $2.17 \pm 0.65$).
 
-\begin{table}[t]
-\centering
-\caption{Biomechanical spatial error decomposition across keyboard zones (Left-Hand vs.\ Right-Hand vs.\ Neutral Keys) on Subject \#89335547 validation predictions ($4{,}514$ reference characters). Per-zone conditional CER evaluates $(S + D + I) / N_{\text{zone}}$, where substitutions and deletions are partitioned by ground-truth character zone, while insertions are attributed to the predicted character zone. Clean models reflect leak-free, rotation-free Seed 42 evaluation.}
-\label{tab:hand_breakdown}
-\resizebox{\textwidth}{!}{%
-\begin{tabular}{lcccccc}
-\toprule
-\multirow{2}{*}{\textbf{Configuration}} & \multicolumn{2}{c}{\textbf{Left-Hand Keys} ($N=2{,}113$)} & \multicolumn{2}{c}{\textbf{Right-Hand Keys} ($N=1{,}547$)} & \multicolumn{2}{c}{\textbf{Neutral Keys} ($N=854$)} \\
-\cmidrule(lr){2-3} \cmidrule(lr){4-5} \cmidrule(lr){6-7}
-& \textbf{CER (\%)} & \textbf{Errors (S / D / I)} & \textbf{CER (\%)} & \textbf{Errors (S / D / I)} & \textbf{CER (\%)} & \textbf{Errors (S / D / I)} \\
-\midrule
-A0 TDS-CNN & 19.26 & 286 / 83 / 38 & 25.47 & 296 / 75 / 23 & 7.14 & 21 / 32 / 8 \\
-A1 CNN-BiGRU & \textbf{18.88} & 273 / 92 / 34 & 26.63 & 290 / 93 / 29 & 8.08 & 15 / 51 / 3 \\
-\midrule
-C1 Left Wrist (16L, 3.1M) & 20.87 & 156 / 280 / 5 & \textbf{97.61} & 169 / 1341 / 0 & 89.11 & 88 / 670 / 3 \\
-C2 Right Wrist (16R, 3.1M) & 73.83 & 592 / 937 / 31 & \textbf{27.80} & 265 / 150 / 15 & 9.37 & 37 / 39 / 4 \\
-C3 Equidistant (8L+8R, 5.2M) & 25.04 & 369 / 103 / 57 & 31.93 & 352 / 95 / 47 & 7.96 & 26 / 25 / 17 \\
-C4 Sparse (4L+4R, 5.1M) & 29.86 & 450 / 121 / 60 & 34.39 & 404 / 96 / 32 & 9.13 & 40 / 26 / 12 \\
-\midrule
-A1-Clean Full (32ch, 5.4M) & \textbf{17.94} & 246 / 90 / 43 & \textbf{24.24} & 271 / 83 / 21 & 7.26 & 25 / 30 / 7 \\
-F3-Clean Dual (8L+8R, 5.4M) & 19.97 & 277 / 102 / 43 & 26.50 & 286 / 88 / 36 & \textbf{5.62} & 15 / 27 / 6 \\
-F1-Clean Left (16L, 5.4M) & 20.35 & 173 / 250 / 7 & \textbf{92.95} & 192 / 1242 / 4 & 82.90 & 92 / 611 / 5 \\
-F2-Clean Right (16R, 5.4M) & 85.99 & 341 / 1467 / 9 & 23.40 & 176 / 177 / 9 & 8.20 & 27 / 39 / 4 \\
-\bottomrule
-\end{tabular}%
-}
-\end{table}
+Single-wrist models mostly failed by omitting characters in the opposite key zone. For the fixed-capacity left-only model at seed 42, the right-zone CER was $(192 + 1{,}242 + 4)/1{,}547 = 92.95\%$, of which deletions alone accounted for $1{,}242/1{,}547 = 80.28\%$. Across three seeds, its mean right-zone CER was $89.29\%$, with deletion rates of $63.15\%$--$80.28\%$. The fixed-capacity right-only model showed the corresponding pattern in the left-key zone: $78.88\%$ mean CER, with deletion rates of $47.04\%$--$69.43\%$. The same pattern appears under input channel selection: with left-wrist input alone, 1{,}341 of the 1{,}547 right-zone reference characters were deleted ($86.68\%$, seed 42). Within the tested configurations, matching nominal parameter count (3.1M vs.\ 5.4M) did not recover the missing opposite-zone characters.
 
-\subsection{Architectural Comparison: TDS-CNN vs. CNN-BiGRU-CTC}
-Table~\ref{tab:main_results} compares the baseline TDS-CNN against the proposed CNN-BiGRU-CTC architecture under identical frontend processing and optimization schedules. With closely matched parameter counts ($5.3\text{M}$ for TDS-CNN vs.\ $5.4\text{M}$ for CNN-BiGRU), this comparison evaluates their respective temporal inductive biases:
-\begin{itemize}
-    \item \textbf{Loss vs.\ CER Behavior}: CNN-BiGRU reaches a lower validation CTC loss ($\mathbf{0.638}$ vs.\ $0.745$), indicating sharper emission probability along alignment paths. However, this lower loss does not translate into a lower Character Error Rate ($19.49\%$ for CNN-BiGRU vs.\ $\mathbf{19.10\%}$ for TDS-CNN). This reflects the familiar divergence between continuous marginal negative log-likelihood under CTC and discrete Levenshtein edit distance evaluated during decoding.
-    \item \textbf{Error Profiles}: CNN-BiGRU attains lower substitution ($\mathbf{12.80\%}$ vs.\ $13.36\%$) and insertion rates ($\mathbf{1.46\%}$ vs.\ $1.53\%$). Conversely, TDS-CNN produces fewer deletions ($4.21\%$ vs.\ $5.23\%$), consistent with 1D temporal convolutions preserving local continuity across brief emission gaps.
-    \item \textbf{Keyboard Zone Accuracy}: As reported in Table~\ref{tab:hand_breakdown}, CNN-BiGRU achieves slightly lower error on dominant left-hand keys ($\mathbf{18.88\%}$ vs.\ $19.26\%$), whereas TDS-CNN performs marginally better on right-hand keys ($25.47\%$ vs.\ $26.63\%$). Overall validation CER remains close, with TDS-CNN holding a $0.39\%$ margin.
-    \item \textbf{Multi-Seed Stability}: Under the baseline protocol with band rotation, across three seeds (42, 123, 2026) TDS-CNN achieves $19.20 \pm 0.32\%$ validation CER ($18.94\%$, $19.10\%$, $19.56\%$) and CNN-BiGRU achieves $19.34 \pm 0.20\%$ ($19.12\%$, $19.41\%$, $19.49\%$; sample std, $\text{ddof}=1$). The per-seed differences (CNN-BiGRU minus TDS-CNN) are $+0.40$, $+0.18$, and $-0.16$ pp (mean $+0.14$ pp). Mean validation CTC loss drops from $0.768$ to $0.620$ and offline substitution rate from $13.42\%$ to $12.88\%$, while deletion rate rises from $4.05\%$ to $4.62\%$. Both architectures perform comparably under this protocol without establishing universal superiority. Note that A1-Clean ($17.96 \pm 0.37\%$) uses the rotation-free protocol and is not directly comparable to A0.
-    \item \textbf{Computational Footprint and Latency}: Peak GPU memory usage is comparable ($1{,}048.2\text{ MB}$ vs.\ $1{,}065.6\text{ MB}$), while CNN-BiGRU takes longer per archived run ($18.05\text{ min}$ vs.\ $14.46\text{ min}$ mean across 3 seeds on a Tesla V100, $\sim 24.8\%$ longer). Additionally, bidirectional recurrent state propagation precludes feedforward chunking across unwindowed sessions.
-\end{itemize}
+\subsection{Architecture Comparison}
+With all 32 channels and random channel-rotation augmentation, TDS-CNN reached validation CERs of $19.10$, $18.94$, and $19.56\%$ for seeds 42, 123, and 2026, and CNN--BiGRU reached $19.49$, $19.12$, and $19.41\%$. The paired differences (CNN--BiGRU minus TDS-CNN), computed from unrounded values, were $+0.40$, $+0.18$, and $-0.16$ percentage points (mean $+0.14$). Mean across three seeds, validation CER was $19.20 \pm 0.32\%$ for TDS-CNN and $19.34 \pm 0.20\%$ for CNN--BiGRU.
 
-\subsection{Physical Channel Decimation and Spatial Diversity}
-\label{sec:decimation}
-To assess sensor layout and electrode redundancy, configurations C1--C4 and F1--F3 provide several direct comparisons:
+CNN--BiGRU had lower validation CTC loss (mean across three seeds: $0.620$ vs.\ $0.768$), while greedy-decoded CER was similar across seeds. Its mean substitution rate was lower ($12.88\%$ vs.\ $13.42\%$) and its mean deletion rate higher ($4.62\%$ vs.\ $4.05\%$). By key zone (seed 42, Table~\ref{tab:hand_breakdown}), CNN--BiGRU had slightly lower CER in the left-key zone ($18.88\%$ vs.\ $19.26\%$) and higher CER in the right-key zone ($26.63\%$ vs.\ $25.47\%$). Mean run time was 14.46\,min for TDS-CNN and 18.05\,min for CNN--BiGRU. At seed 42, peak GPU memory during training was $1{,}048.2$\,MB for CNN--BiGRU and $1{,}065.6$\,MB for TDS-CNN.
 
-\paragraph{Unilateral Sensing and Observed Information Limitation}:
-Single-wrist sensing degrades substantially during continuous two-handed typing. In C1 (left wrist only), validation CER increases to $\mathbf{60.08\%}$. Table~\ref{tab:hand_breakdown} reveals the underlying distribution: while ipsilateral left-hand keys decode at $20.87\%$ CER (tracking the dual-wrist baseline), contralateral right-hand keys suffer severe omission: $1{,}341$ of $1{,}547$ characters ($86.68\%$) are dropped as deletions, with $169$ substitutions and zero insertions, yielding a conditional CER of $97.61\%$. Without sensors on the right arm, the left-wrist array captures insufficient task-relevant signal for right-hand keypresses, causing CTC alignment to emit blank tokens.
+\subsection{Held-Out Test CER for Bilateral 8+8 and 4+4 Channel Selection}
+Under input channel selection (seed 42), the 8+8 model reached $25.29\%$ test CER and the 4+4 model $33.67\%$, a difference of $8.39$ percentage points. Both were decoded as one complete test session and evaluated on windows of the same validation session, so decoding mode affects only the comparison between validation and test, not the comparison between models. The 4+4 model's own validation-to-test difference was $6.18$ percentage points ($27.49\% \to 33.67\%$), compared with $1.12$ points for 8+8. The two configurations differ in raw per-wrist input width and parameter count (5.2M vs.\ 5.1M), although both produce a $768$-dimensional frontend output for the temporal encoder. With one seed and one test session, this comparison shows that 8+8 outperformed 4+4 on this session; it does not identify a minimum electrode count.
 
-A symmetric pattern appears in C2 (right wrist only): right-hand keys reach $27.80\%$ CER, while contralateral left-hand keys degrade to $73.83\%$ CER ($937$ deletions out of $2{,}113$ characters). C2 attains lower overall CER than C1 ($45.86\%$ vs.\ $60.08\%$); as an interpretive hypothesis, this asymmetry may reflect right-hand dominance on the Space bar within neutral keys (where C2 achieved $9.37\%$ CER compared to $89.11\%$ for C1).
-
-\paragraph{Controlled Comparison under Matched Capacity and Augmentation Protocol}:
-Because C1 and C2 contain fewer parameters ($3.1\text{M}$) than C3 and A1 ($5.2\text{M}$--$5.4\text{M}$), nominal network capacity could act as a confound. To evaluate electrode placement under controlled conditions, we trained A1-Clean (32ch full), F1-Clean, F2-Clean, and F3-Clean with the identical $5{,}408{,}419$-parameter CNN-BiGRU backbone and rotation-free protocol across seeds 42, 123, and 2026:
-\begin{align}
-    \text{CER}_{\text{val}}(\text{A1-Clean: 32ch, 5.4M}) &= \mathbf{17.96 \pm 0.37\%} \notag \\
-    \text{CER}_{\text{val}}(\text{F3-Clean: 8L+8R, 5.4M}) &= 20.13 \pm 0.64\% \notag \\
-    \text{CER}_{\text{val}}(\text{F1-Clean: 16L, 5.4M}) &= 52.89 \pm 3.62\% \notag \\
-    \text{CER}_{\text{val}}(\text{F2-Clean: 16R, 5.4M}) &= 47.08 \pm 2.42\%
-\end{align}
-Under this controlled comparison on the validation session, halving active sensors from 32 to 16 channels bilaterally increases validation CER by an average of $+2.17$ percentage points ($17.96\% \to 20.13\%$). Calculating the paired seed-by-seed difference $\Delta_s = \text{CER}_{\text{F3}, s} - \text{CER}_{\text{Full32}, s}$ across seeds 42, 123, and 2026 gives $\Delta_s = +2.17 \pm 0.65\text{ pp}$ ($+1.42\text{ pp}$, $+2.53\text{ pp}$, and $+2.57\text{ pp}$, sample std $ddof=1$). In contrast, concentrating all 16 electrodes on a single wrist leads to steep validation error degradation ($52.89\%$ for F1-Clean, $47.08\%$ for F2-Clean). Even with $5.4\text{M}$ nominal parameters, unilateral models show high contralateral omission: F1-Clean incurs $89.29 \pm 3.24\%$ conditional CER ($63.15\%$--$80.28\%$ deletion rate) on right-hand keys ($N=1{,}547$), and F2-Clean incurs $78.88 \pm 6.22\%$ conditional CER ($47.04\%$--$69.43\%$ deletion rate) on left-hand keys ($N=2{,}113$). Across the tested $3.1\text{M}$ and $5.4\text{M}$ configurations, bilateral spatial coverage consistently outperforms unilateral density, and added model capacity does not recover missing contralateral input.
-
-\paragraph{Sparse Bilateral Sensing}:
-Reducing the sensor budget to $4$ electrodes per wrist (C4, $8$ channels total, $5.1\text{M}$ parameters: $5{,}104{,}243$) yields $\mathbf{27.49\%}$ validation CER on the windowed validation session, while full-session test CER is examined below.
-
-\section{Discussion}
+\section{Discussion and Limitations}
 \label{sec:discussion}
 
-\subsection{Protocol Alignment and Held-Out Test Comparison: C3 vs.\ F3-Clean vs.\ C4}
-Our masking audit and held-out test evaluations clarify two methodological points regarding electrode decimation and sparse arrays:
+For this participant, the way a 16-channel budget was distributed mattered far more than the difference between 16 and 32 bilateral channels: placing all 16 channels on one wrist instead of splitting them 8+8 raised validation CER by 27--33 percentage points, while halving channels on both wrists (16+16 to 8+8) raised it by about 2 points. The error decomposition shows that most of the single-wrist penalty came from characters in the uncovered key zone being deleted rather than substituted. Our key zones are defined by character identity only, so we do not attribute these errors to specific fingers or muscles. The architecture comparison suggests that, under this training protocol, a bidirectional GRU encoder did not improve CER over TDS convolutional blocks despite lower CTC loss.
 
-\paragraph{Masking Order and Rotation-Free Protocol (C3 vs.\ F3-Clean)}:
-To guarantee zero channel leakage in fixed-capacity controls, F1-Clean, F2-Clean, and F3-Clean apply \texttt{MaskChannels} immediately upon tensor loading and disable random band rotation (\texttt{offsets=[0]}), whereas earlier exploratory runs applied band rotation before channel masking. Under the clean protocol, both physical slicing (C3: $24.17\%$ validation CER, $5.2\text{M}$) and fixed-capacity masking (F3-Clean: $20.13 \pm 0.64\%$ validation CER, $5.4\text{M}$) confirm that bilateral 8+8 coverage retains strong performance relative to unilateral 16-channel arrays. Differences between C3 and F3-Clean reflect both parameter count ($5.2\text{M}$ vs.\ $5.4\text{M}$), normalization statistics in \texttt{SpectrogramNorm}, and band-rotation augmentation.
-
-\paragraph{Sparse Bilateral Comparison on the Test Session (C3 vs.\ C4)}:
-On the single held-out test session (decoded unwindowed), C3 ($8\text{L}+8\text{R}$, $5.2\text{M}$) achieves $25.29\%$ test CER (compared to $24.17\%$ windowed validation CER), whereas C4 ($4\text{L}+4\text{R}$, $5.1\text{M}$) yields $27.49\%$ windowed validation CER and $33.67\%$ full-session test CER ($+6.18$ percentage points). Because C3 and C4 also differ in input dimension, parameter count, and validation-vs-test decoding regime (windowed vs.\ full session), this single-seed comparison does not isolate electrode density as the sole cause, nor does it establish a universal density threshold; rather, in this test session, $8\text{L}+8\text{R}$ achieved lower CER than $4\text{L}+4\text{R}$.
-
-\subsection{Keystroke Error Analysis}
-Detailed Levenshtein error breakdowns indicate two consistent patterns:
-\begin{enumerate}
-    \item \textbf{Contralateral Information Limitation}: In unilateral setups, the lack of opposite-wrist electrodes deprives the model of task-relevant signals during contralateral keystrokes. Consequently, the model produces high deletion rates on opposite-hand keys ($86.68\%$ in C1; $63.15\%$--$80.28\%$ across three seeds in F1-Clean, with $80.28\%$ at Seed 42) rather than substitution errors.
-    \item \textbf{Peripheral Keystroke Vulnerability}: Deletion errors also appear on peripheral keys (such as `p', `q', `z', and backspace). As an interpretive physiological hypothesis, smaller muscle volume or lower motor-unit recruitment in finger extensors relative to central flexors could make peripheral strikes harder to resolve from surface electrodes.
-\end{enumerate}
-
-\subsection{Implications and Limitations}
-These results suggest two practical takeaways alongside clear scope boundaries:
-\begin{enumerate}
-    \item \textbf{Bilateral Sensing for Bimanual Input}: Within our tested configurations ($3.1\text{M}$ and $5.4\text{M}$), unilateral arrays incur severe omission rates on opposite-hand keys that are not overcome by matching nominal model capacity.
-    \item \textbf{Scope and Limitations}: All experiments evaluate a single benchmark participant (\#89335547) with one validation session and one test session. Multi-seed standard deviations ($\text{ddof}=1$) quantify training-seed variability on that fixed split rather than cross-subject or cross-session uncertainty, and Clean configurations were not evaluated on the test session.
-\end{enumerate}
+\paragraph{Limitations.} All results come from a single participant with one validation session and one test session. Standard deviations across seeds reflect training variability on that fixed split, not uncertainty across participants or sessions. All layouts are software selections or masks of one bilateral recording, and the fixed-capacity models were not evaluated on the test session. Conclusions are limited to the tested nominal capacities (3.1M--5.4M parameters) and layouts.
 
 \clearpage
 \section*{Contribution Statement}
-Frank was responsible for the entire project implementation, theoretical auditing, experimental execution, data pipeline design, and manuscript preparation. This included implementing the \texttt{CNNBiGRUCTCModule}, deriving the CTC duplicate alignment condition, conducting physical channel ablations on the Debian Tesla V100 GPU cluster, implementing the Levenshtein error analysis engine, and drafting the final research report.
+Franklong Wang analyzed the sEMG data and designed the experiments and the CNN--BiGRU model architecture. Kevin Chen and Tianyan Gao jointly analyzed the experimental results and reviewed the code implementation. They verified that the results supported the reported conclusions and recommended revisions to the manuscript. All three authors wrote and revised the manuscript together.
 
 \section*{AI Usage Statement}
-We used Claude Code and OpenAI Codex to help us analyze the data, debug code, generate unit tests, and automate command-line tasks. We designed all experiments, verified the reported results, and take responsibility for the conclusions.
+We used Claude Code and OpenAI Codex to help us analyze data, debug code, generate tests, and automate command-line tasks. We designed and validated all experiments. We verified the reported results and take responsibility for the conclusions presented in this paper.
 
 \bibliographystyle{plainnat}
 \bibliography{references}
